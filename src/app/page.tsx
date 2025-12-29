@@ -6,9 +6,7 @@ import {
   generateKenyaGraph,
   buildGraphFromOSM,
   getRandomKenyaPoint,
-  dijkstraGenerator,
-  astarGenerator,
-  type RoadGraph,
+  RoadGraph,
   type GraphNode,
   type PathResult,
 } from '@/lib/pathfinding';
@@ -53,16 +51,21 @@ export default function Home() {
   const [isLoadingGraph, setIsLoadingGraph] = useState(true);
   const [graphError, setGraphError] = useState<string | null>(null);
 
+  // Algorithm options
+  const [useBidirectional, setUseBidirectional] = useState(true);
+
   // State for both panels
   const [dijkstraState, setDijkstraState] = useState<{
     visitedNodes: GraphNode[];
     pathNodes: GraphNode[];
     totalDistance: number | null;
+    elapsedTime: number | null;
     isRunning: boolean;
   }>({
     visitedNodes: [],
     pathNodes: [],
     totalDistance: null,
+    elapsedTime: null,
     isRunning: false,
   });
 
@@ -70,11 +73,13 @@ export default function Home() {
     visitedNodes: GraphNode[];
     pathNodes: GraphNode[];
     totalDistance: number | null;
+    elapsedTime: number | null;
     isRunning: boolean;
   }>({
     visitedNodes: [],
     pathNodes: [],
     totalDistance: null,
+    elapsedTime: null,
     isRunning: false,
   });
 
@@ -93,13 +98,52 @@ export default function Home() {
   const [isRunning, setIsRunning] = useState(false);
   const animationRef = useRef<number | null>(null);
 
-  // Initialize graph from OpenStreetMap data on mount
+  // Landmarks for A* optimization
+  const landmarksRef = useRef<Map<string, Map<string, number>> | null>(null);
+
+  // Initialize graph from cache or OpenStreetMap data on mount
   useEffect(() => {
     const loadRoadNetwork = async () => {
       setIsLoadingGraph(true);
       setGraphError(null);
 
+      const cacheKey = 'nairobi-roads-v2';
+
       try {
+        // Try to load from IndexedDB cache first
+        const { loadGraphFromCache, saveGraphToCache, isIndexedDBAvailable } = await import('@/lib/graphCache');
+
+        if (isIndexedDBAvailable()) {
+          const cached = await loadGraphFromCache(cacheKey);
+
+          if (cached) {
+            console.log('Loading graph from cache...');
+            const graph = new (await import('@/lib/pathfinding')).RoadGraph();
+
+            // Reconstruct graph from cached data
+            for (const node of cached.nodes) {
+              graph.addNode(node.id, node.lat, node.lng);
+            }
+            for (const edge of cached.edges) {
+              const fromNode = graph.getNode(edge.from);
+              if (fromNode) {
+                fromNode.neighbors.set(edge.to, edge.distance);
+              }
+            }
+
+            graphRef.current = graph;
+            console.log('Graph loaded from cache!');
+
+            // Precompute landmarks in background
+            const { precomputeLandmarks } = await import('@/lib/pathfinding');
+            landmarksRef.current = precomputeLandmarks(graph, 8);
+
+            setIsLoadingGraph(false);
+            return;
+          }
+        }
+
+        // Fetch from Overpass API
         console.log('Fetching road network from OpenStreetMap...');
         const osmData = await fetchRoadNetwork(
           NAIROBI_BOUNDS.minLat,
@@ -111,11 +155,28 @@ export default function Home() {
         console.log('Building graph from OSM data...');
         graphRef.current = buildGraphFromOSM(osmData);
         console.log('Road network ready!');
+
+        // Cache the graph for next time
+        if (isIndexedDBAvailable() && graphRef.current) {
+          await saveGraphToCache(cacheKey, graphRef.current.nodes);
+        }
+
+        // Precompute landmarks
+        if (graphRef.current) {
+          const { precomputeLandmarks } = await import('@/lib/pathfinding');
+          landmarksRef.current = precomputeLandmarks(graphRef.current, 8);
+        }
       } catch (error) {
         console.error('Failed to fetch road network:', error);
-        setGraphError('Failed to load road data. Using synthetic network.');
+        setGraphError('Using offline network');
         // Fallback to synthetic graph
         graphRef.current = generateKenyaGraph();
+
+        // Still compute landmarks for fallback
+        if (graphRef.current) {
+          const { precomputeLandmarks } = await import('@/lib/pathfinding');
+          landmarksRef.current = precomputeLandmarks(graphRef.current, 8);
+        }
       } finally {
         setIsLoadingGraph(false);
       }
@@ -151,23 +212,53 @@ export default function Home() {
 
     setIsRunning(true);
 
+    // Track start times for each algorithm
+    const dijkstraStartTime = performance.now();
+    const astarStartTime = performance.now();
+    let dijkstraEndTime: number | null = null;
+    let astarEndTime: number | null = null;
+
     // Reset states
     setDijkstraState({
       visitedNodes: [],
       pathNodes: [],
       totalDistance: null,
+      elapsedTime: null,
       isRunning: true,
     });
     setAstarState({
       visitedNodes: [],
       pathNodes: [],
       totalDistance: null,
+      elapsedTime: null,
       isRunning: true,
     });
 
-    // Create generators - each with its own copy of the start/end
-    const dijkstraGen = dijkstraGenerator(graph, startId, endId);
-    const astarGen = astarGenerator(graph, startId, endId);
+    // Create generators - select algorithm based on toggle
+    const {
+      dijkstraGenerator,
+      bidirectionalDijkstraGenerator,
+      astarGenerator,
+      astarLandmarkGenerator,
+      bidirectionalAstarGenerator
+    } = await import('@/lib/pathfinding');
+
+    const landmarks = landmarksRef.current;
+
+    // Select Dijkstra variant
+    const dijkstraGen = useBidirectional
+      ? bidirectionalDijkstraGenerator(graph, startId, endId)
+      : dijkstraGenerator(graph, startId, endId);
+
+    // Select A* variant
+    let astarGen;
+    if (useBidirectional && landmarks && landmarks.size > 0) {
+      astarGen = bidirectionalAstarGenerator(graph, startId, endId, landmarks);
+    } else if (landmarks && landmarks.size > 0) {
+      astarGen = astarLandmarkGenerator(graph, startId, endId, landmarks);
+    } else {
+      astarGen = astarGenerator(graph, startId, endId);
+    }
 
     let dijkstraDone = false;
     let astarDone = false;
@@ -184,12 +275,14 @@ export default function Home() {
           const result = dijkstraGen.next();
           if (result.done) {
             dijkstraDone = true;
+            dijkstraEndTime = performance.now();
             dijkstraResult = result.value;
             if (dijkstraResult) {
               setDijkstraState({
                 visitedNodes: dijkstraResult.visitedNodes,
                 pathNodes: dijkstraResult.path,
                 totalDistance: dijkstraResult.totalDistance,
+                elapsedTime: dijkstraEndTime - dijkstraStartTime,
                 isRunning: false,
               });
             }
@@ -209,12 +302,14 @@ export default function Home() {
           const result = astarGen.next();
           if (result.done) {
             astarDone = true;
+            astarEndTime = performance.now();
             astarResult = result.value;
             if (astarResult) {
               setAstarState({
                 visitedNodes: astarResult.visitedNodes,
                 pathNodes: astarResult.path,
                 totalDistance: astarResult.totalDistance,
+                elapsedTime: astarEndTime - astarStartTime,
                 isRunning: false,
               });
             }
@@ -237,7 +332,7 @@ export default function Home() {
     };
 
     animationRef.current = requestAnimationFrame(animate);
-  }, [isRunning, startPoint, endPoint]);
+  }, [isRunning, startPoint, endPoint, useBidirectional]);
 
   // Reset with new random locations
   const reset = useCallback(() => {
@@ -256,12 +351,14 @@ export default function Home() {
       visitedNodes: [],
       pathNodes: [],
       totalDistance: null,
+      elapsedTime: null,
       isRunning: false,
     });
     setAstarState({
       visitedNodes: [],
       pathNodes: [],
       totalDistance: null,
+      elapsedTime: null,
       isRunning: false,
     });
   }, []);
@@ -293,6 +390,16 @@ export default function Home() {
           )}
         </h1>
         <div className="control-panel">
+          <label className="toggle-switch" title="Toggle bidirectional search (faster but may be less optimal)">
+            <input
+              type="checkbox"
+              checked={useBidirectional}
+              onChange={(e) => setUseBidirectional(e.target.checked)}
+              disabled={isRunning}
+            />
+            <span className="toggle-slider"></span>
+            <span className="toggle-label">Bidirectional</span>
+          </label>
           <button
             className="control-btn primary"
             onClick={runAlgorithms}
@@ -313,10 +420,11 @@ export default function Home() {
       {/* Map Panels */}
       <div className="panels-container">
         <MapPanel
-          algorithmName="Dijkstra's Algorithm"
+          algorithmName={useBidirectional ? "Bidirectional Dijkstra" : "Dijkstra's Algorithm"}
           visitedNodes={dijkstraState.visitedNodes}
           pathNodes={dijkstraState.pathNodes}
           totalDistance={dijkstraState.totalDistance}
+          elapsedTime={dijkstraState.elapsedTime}
           isRunning={dijkstraState.isRunning}
           startPoint={startPoint}
           endPoint={endPoint}
@@ -325,10 +433,11 @@ export default function Home() {
         />
         <MapPanel
           algorithmName="A* Search"
-          heuristicName="Haversine"
+          heuristicName={useBidirectional ? "Bidirectional + Landmarks" : "Landmarks"}
           visitedNodes={astarState.visitedNodes}
           pathNodes={astarState.pathNodes}
           totalDistance={astarState.totalDistance}
+          elapsedTime={astarState.elapsedTime}
           isRunning={astarState.isRunning}
           startPoint={startPoint}
           endPoint={endPoint}

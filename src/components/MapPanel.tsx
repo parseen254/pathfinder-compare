@@ -14,6 +14,7 @@ interface MapPanelProps {
     visitedNodes: GraphNode[];
     pathNodes: GraphNode[];
     totalDistance: number | null;
+    elapsedTime: number | null; // Time in milliseconds
     isRunning: boolean;
     startPoint: { lat: number; lng: number } | null;
     endPoint: { lat: number; lng: number } | null;
@@ -27,6 +28,7 @@ export default function MapPanel({
     visitedNodes,
     pathNodes,
     totalDistance,
+    elapsedTime,
     isRunning,
     startPoint,
     endPoint,
@@ -34,9 +36,10 @@ export default function MapPanel({
     syncedViewState,
 }: MapPanelProps) {
     const mapRef = useRef<MapRef>(null);
+    const [mapLoaded, setMapLoaded] = useState(false);
     const [viewState, setViewState] = useState({
-        longitude: -118.35,
-        latitude: 34.05,
+        longitude: 36.85,
+        latitude: -1.25,
         zoom: 11,
     });
 
@@ -54,6 +57,10 @@ export default function MapPanel({
         },
         [onMapMove]
     );
+
+    const handleLoad = useCallback(() => {
+        setMapLoaded(true);
+    }, []);
 
     // Convert visited nodes to GeoJSON for visualization
     const visitedGeoJSON = {
@@ -141,6 +148,16 @@ export default function MapPanel({
                         </span>
                     </div>
                     <div className="stat-item">
+                        <span className="stat-label">Time</span>
+                        <span className={`stat-value ${elapsedTime !== null ? 'time' : 'pending'}`}>
+                            {elapsedTime !== null
+                                ? elapsedTime < 1000
+                                    ? `${elapsedTime.toFixed(0)} ms`
+                                    : `${(elapsedTime / 1000).toFixed(2)} s`
+                                : '--'}
+                        </span>
+                    </div>
+                    <div className="stat-item">
                         <span className="stat-label">Distance</span>
                         <span className={`stat-value ${totalDistance !== null ? 'distance' : 'pending'}`}>
                             {totalDistance !== null
@@ -157,20 +174,21 @@ export default function MapPanel({
                     ref={mapRef}
                     {...viewState}
                     onMove={handleMove}
+                    onLoad={handleLoad}
                     style={{ width: '100%', height: '100%' }}
                     mapStyle={MAP_STYLE}
                 >
                     <NavigationControl position="top-left" showCompass={false} />
 
-                    {/* Visited nodes layer */}
-                    {visitedNodes.length > 0 && (
+                    {/* Visited nodes layer - only render after map is loaded */}
+                    {mapLoaded && visitedNodes.length > 0 && (
                         <Source id="visited-source" type="geojson" data={visitedGeoJSON}>
                             <Layer {...visitedLayerStyle} />
                         </Source>
                     )}
 
                     {/* Path layers */}
-                    {pathNodes.length > 1 && (
+                    {mapLoaded && pathNodes.length > 1 && (
                         <Source id="path-source" type="geojson" data={pathGeoJSON}>
                             <Layer {...pathGlowStyle} />
                             <Layer {...pathLayerStyle} />

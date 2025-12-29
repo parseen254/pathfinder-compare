@@ -6,19 +6,19 @@
   --bg-panel: #0d1117;
   --bg-header: #161b22;
   --border-color: #1a2332;
-  
+
   /* Glow colors */
   --cyan-glow: #00dffc;
   --cyan-dim: #00a8c2;
   --yellow-path: #ffd93d;
   --green-marker: #00ff88;
   --red-marker: #ff4757;
-  
+
   /* Text colors */
   --text-primary: #ffffff;
   --text-secondary: #8b949e;
   --text-label: #6e7681;
-  
+
   /* Fonts */
   --font-mono: 'Geist Mono', 'SF Mono', 'Fira Code', monospace;
   --font-sans: 'Geist', 'Inter', -apple-system, sans-serif;
@@ -30,7 +30,8 @@
   padding: 0;
 }
 
-html, body {
+html,
+body {
   height: 100%;
   width: 100%;
   overflow: hidden;
@@ -79,8 +80,15 @@ html, body {
 }
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.5;
+  }
 }
 
 /* Control panel */
@@ -127,6 +135,66 @@ html, body {
 .control-btn.secondary:hover {
   border-color: var(--cyan-glow);
   color: var(--text-primary);
+}
+
+.control-btn.secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Toggle switch */
+.toggle-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-switch input {
+  display: none;
+}
+
+.toggle-slider {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  background: var(--border-color);
+  border-radius: 12px;
+  transition: all 0.3s ease;
+}
+
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  background: var(--text-secondary);
+  border-radius: 50%;
+  transition: all 0.3s ease;
+}
+
+.toggle-switch input:checked+.toggle-slider {
+  background: var(--cyan-dim);
+}
+
+.toggle-switch input:checked+.toggle-slider::before {
+  transform: translateX(20px);
+  background: var(--cyan-glow);
+  box-shadow: 0 0 8px var(--cyan-glow);
+}
+
+.toggle-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  letter-spacing: 0.5px;
+}
+
+.toggle-switch input:checked~.toggle-label {
+  color: var(--cyan-glow);
 }
 
 /* Map panels container */
@@ -296,7 +364,9 @@ html, body {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* Responsive */
@@ -304,15 +374,15 @@ html, body {
   .panels-container {
     flex-direction: column;
   }
-  
+
   .stats-group {
     gap: 16px;
   }
-  
+
   .stat-value {
     font-size: 1.25rem;
   }
-  
+
   .app-header {
     flex-direction: column;
     gap: 12px;

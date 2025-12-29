@@ -235,33 +235,56 @@ export interface PathResult {
     totalDistance: number;
 }
 
-// Priority Queue for efficient pathfinding
+// Binary Heap Priority Queue - O(log n) operations
 class PriorityQueue<T> {
-    private items: { element: T; priority: number }[] = [];
+    private heap: { element: T; priority: number }[] = [];
 
     enqueue(element: T, priority: number): void {
-        const item = { element, priority };
-        let added = false;
-
-        for (let i = 0; i < this.items.length; i++) {
-            if (item.priority < this.items[i].priority) {
-                this.items.splice(i, 0, item);
-                added = true;
-                break;
-            }
-        }
-
-        if (!added) {
-            this.items.push(item);
-        }
+        this.heap.push({ element, priority });
+        this.bubbleUp(this.heap.length - 1);
     }
 
     dequeue(): T | undefined {
-        return this.items.shift()?.element;
+        if (this.heap.length === 0) return undefined;
+        if (this.heap.length === 1) return this.heap.pop()!.element;
+
+        const result = this.heap[0].element;
+        this.heap[0] = this.heap.pop()!;
+        this.bubbleDown(0);
+        return result;
     }
 
     isEmpty(): boolean {
-        return this.items.length === 0;
+        return this.heap.length === 0;
+    }
+
+    private bubbleUp(index: number): void {
+        while (index > 0) {
+            const parentIndex = Math.floor((index - 1) / 2);
+            if (this.heap[index].priority >= this.heap[parentIndex].priority) break;
+            [this.heap[index], this.heap[parentIndex]] = [this.heap[parentIndex], this.heap[index]];
+            index = parentIndex;
+        }
+    }
+
+    private bubbleDown(index: number): void {
+        const length = this.heap.length;
+        while (true) {
+            const leftChild = 2 * index + 1;
+            const rightChild = 2 * index + 2;
+            let smallest = index;
+
+            if (leftChild < length && this.heap[leftChild].priority < this.heap[smallest].priority) {
+                smallest = leftChild;
+            }
+            if (rightChild < length && this.heap[rightChild].priority < this.heap[smallest].priority) {
+                smallest = rightChild;
+            }
+
+            if (smallest === index) break;
+            [this.heap[index], this.heap[smallest]] = [this.heap[smallest], this.heap[index]];
+            index = smallest;
+        }
     }
 }
 
@@ -409,4 +432,455 @@ function reconstructPath(
     }
 
     return path;
+}
+
+// Reconstruct bidirectional path from two previous maps
+function reconstructBidirectionalPath(
+    graph: RoadGraph,
+    previousForward: Map<string, string>,
+    previousBackward: Map<string, string>,
+    meetingNode: string
+): GraphNode[] {
+    const path: GraphNode[] = [];
+
+    // Build path from start to meeting point
+    let currentId: string | undefined = meetingNode;
+    const forwardPath: GraphNode[] = [];
+    while (currentId) {
+        const node = graph.getNode(currentId);
+        if (node) forwardPath.unshift(node);
+        currentId = previousForward.get(currentId);
+    }
+
+    // Build path from meeting point to end
+    currentId = previousBackward.get(meetingNode);
+    const backwardPath: GraphNode[] = [];
+    while (currentId) {
+        const node = graph.getNode(currentId);
+        if (node) backwardPath.push(node);
+        currentId = previousBackward.get(currentId);
+    }
+
+    return [...forwardPath, ...backwardPath];
+}
+
+// Bidirectional Dijkstra's Algorithm - searches from both ends
+export function* bidirectionalDijkstraGenerator(
+    graph: RoadGraph,
+    startId: string,
+    endId: string
+): Generator<{ current: GraphNode; visited: GraphNode[] }, PathResult | null, unknown> {
+    const distForward = new Map<string, number>();
+    const distBackward = new Map<string, number>();
+    const prevForward = new Map<string, string>();
+    const prevBackward = new Map<string, string>();
+    const visitedForward = new Set<string>();
+    const visitedBackward = new Set<string>();
+    const visitedNodes: GraphNode[] = [];
+    const pqForward = new PriorityQueue<string>();
+    const pqBackward = new PriorityQueue<string>();
+
+    let bestPath: { distance: number; meetingNode: string } | null = null;
+
+    // Initialize
+    for (const nodeId of graph.nodes.keys()) {
+        distForward.set(nodeId, nodeId === startId ? 0 : Infinity);
+        distBackward.set(nodeId, nodeId === endId ? 0 : Infinity);
+    }
+    pqForward.enqueue(startId, 0);
+    pqBackward.enqueue(endId, 0);
+
+    let iteration = 0;
+
+    while (!pqForward.isEmpty() || !pqBackward.isEmpty()) {
+        // Alternate between forward and backward search
+        const useForward = iteration % 2 === 0 && !pqForward.isEmpty();
+        const useBackward = iteration % 2 === 1 && !pqBackward.isEmpty();
+        iteration++;
+
+        if (useForward && !pqForward.isEmpty()) {
+            const currentId = pqForward.dequeue()!;
+            if (visitedForward.has(currentId)) continue;
+            visitedForward.add(currentId);
+
+            const currentNode = graph.getNode(currentId);
+            if (!currentNode) continue;
+
+            visitedNodes.push(currentNode);
+            yield { current: currentNode, visited: [...visitedNodes] };
+
+            // Check if we've met the backward search
+            if (visitedBackward.has(currentId)) {
+                const totalDist = (distForward.get(currentId) || 0) + (distBackward.get(currentId) || 0);
+                if (!bestPath || totalDist < bestPath.distance) {
+                    bestPath = { distance: totalDist, meetingNode: currentId };
+                }
+            }
+
+            // Early termination check
+            if (bestPath && (distForward.get(currentId) || 0) >= bestPath.distance) {
+                const path = reconstructBidirectionalPath(graph, prevForward, prevBackward, bestPath.meetingNode);
+                return { path, visitedNodes, totalDistance: bestPath.distance };
+            }
+
+            // Expand neighbors
+            for (const [neighborId, edgeDist] of currentNode.neighbors) {
+                if (visitedForward.has(neighborId)) continue;
+                const newDist = (distForward.get(currentId) || 0) + edgeDist;
+                if (newDist < (distForward.get(neighborId) || Infinity)) {
+                    distForward.set(neighborId, newDist);
+                    prevForward.set(neighborId, currentId);
+                    pqForward.enqueue(neighborId, newDist);
+                }
+            }
+        }
+
+        if (useBackward && !pqBackward.isEmpty()) {
+            const currentId = pqBackward.dequeue()!;
+            if (visitedBackward.has(currentId)) continue;
+            visitedBackward.add(currentId);
+
+            const currentNode = graph.getNode(currentId);
+            if (!currentNode) continue;
+
+            visitedNodes.push(currentNode);
+            yield { current: currentNode, visited: [...visitedNodes] };
+
+            // Check if we've met the forward search
+            if (visitedForward.has(currentId)) {
+                const totalDist = (distForward.get(currentId) || 0) + (distBackward.get(currentId) || 0);
+                if (!bestPath || totalDist < bestPath.distance) {
+                    bestPath = { distance: totalDist, meetingNode: currentId };
+                }
+            }
+
+            // Early termination check
+            if (bestPath && (distBackward.get(currentId) || 0) >= bestPath.distance) {
+                const path = reconstructBidirectionalPath(graph, prevForward, prevBackward, bestPath.meetingNode);
+                return { path, visitedNodes, totalDistance: bestPath.distance };
+            }
+
+            // Expand neighbors (backwards = incoming edges, but since bidirectional edges, same as outgoing)
+            for (const [neighborId, edgeDist] of currentNode.neighbors) {
+                if (visitedBackward.has(neighborId)) continue;
+                const newDist = (distBackward.get(currentId) || 0) + edgeDist;
+                if (newDist < (distBackward.get(neighborId) || Infinity)) {
+                    distBackward.set(neighborId, newDist);
+                    prevBackward.set(neighborId, currentId);
+                    pqBackward.enqueue(neighborId, newDist);
+                }
+            }
+        }
+
+        // Handle case where one queue is empty
+        if (pqForward.isEmpty() && pqBackward.isEmpty()) break;
+    }
+
+    if (bestPath) {
+        const path = reconstructBidirectionalPath(graph, prevForward, prevBackward, bestPath.meetingNode);
+        return { path, visitedNodes, totalDistance: bestPath.distance };
+    }
+
+    return null;
+}
+
+// Landmark-based A* (ALT Algorithm) - uses precomputed landmark distances
+export function* astarLandmarkGenerator(
+    graph: RoadGraph,
+    startId: string,
+    endId: string,
+    landmarks: Map<string, Map<string, number>> // landmark_id -> (node_id -> distance)
+): Generator<{ current: GraphNode; visited: GraphNode[] }, PathResult | null, unknown> {
+    const endNode = graph.getNode(endId);
+    if (!endNode) return null;
+
+    const gScore = new Map<string, number>();
+    const fScore = new Map<string, number>();
+    const previous = new Map<string, string>();
+    const visited = new Set<string>();
+    const visitedNodes: GraphNode[] = [];
+    const pq = new PriorityQueue<string>();
+
+    // Enhanced heuristic using landmarks (triangle inequality)
+    const h = (nodeId: string): number => {
+        const node = graph.getNode(nodeId);
+        if (!node) return Infinity;
+
+        // Base: Haversine distance (always admissible)
+        let maxH = haversineDistance(node.lat, node.lng, endNode.lat, endNode.lng);
+
+        // Enhance with landmarks
+        for (const [, landmarkDists] of landmarks) {
+            const distFromNode = landmarkDists.get(nodeId) ?? Infinity;
+            const distFromEnd = landmarkDists.get(endId) ?? Infinity;
+
+            if (distFromNode !== Infinity && distFromEnd !== Infinity) {
+                // Triangle inequality: |dist(node, landmark) - dist(end, landmark)| <= dist(node, end)
+                const lowerBound = Math.abs(distFromNode - distFromEnd);
+                maxH = Math.max(maxH, lowerBound);
+            }
+        }
+
+        return maxH;
+    };
+
+    // Initialize
+    for (const nodeId of graph.nodes.keys()) {
+        gScore.set(nodeId, nodeId === startId ? 0 : Infinity);
+        fScore.set(nodeId, nodeId === startId ? h(startId) : Infinity);
+    }
+    pq.enqueue(startId, h(startId));
+
+    while (!pq.isEmpty()) {
+        const currentId = pq.dequeue()!;
+
+        if (visited.has(currentId)) continue;
+        visited.add(currentId);
+
+        const currentNode = graph.getNode(currentId);
+        if (!currentNode) continue;
+
+        visitedNodes.push(currentNode);
+        yield { current: currentNode, visited: [...visitedNodes] };
+
+        // Found the end
+        if (currentId === endId) {
+            const path = reconstructPath(graph, previous, endId);
+            const totalDistance = gScore.get(endId) || 0;
+            return { path, visitedNodes, totalDistance };
+        }
+
+        // Explore neighbors
+        for (const [neighborId, edgeDistance] of currentNode.neighbors) {
+            if (visited.has(neighborId)) continue;
+
+            const tentativeG = (gScore.get(currentId) || 0) + edgeDistance;
+
+            if (tentativeG < (gScore.get(neighborId) || Infinity)) {
+                previous.set(neighborId, currentId);
+                gScore.set(neighborId, tentativeG);
+                const f = tentativeG + h(neighborId);
+                fScore.set(neighborId, f);
+                pq.enqueue(neighborId, f);
+            }
+        }
+    }
+
+    return null;
+}
+
+// Bidirectional A* with Landmark heuristics - ultimate optimization
+export function* bidirectionalAstarGenerator(
+    graph: RoadGraph,
+    startId: string,
+    endId: string,
+    landmarks: Map<string, Map<string, number>>
+): Generator<{ current: GraphNode; visited: GraphNode[] }, PathResult | null, unknown> {
+    const startNode = graph.getNode(startId);
+    const endNode = graph.getNode(endId);
+    if (!startNode || !endNode) return null;
+
+    const gForward = new Map<string, number>();
+    const gBackward = new Map<string, number>();
+    const prevForward = new Map<string, string>();
+    const prevBackward = new Map<string, string>();
+    const visitedForward = new Set<string>();
+    const visitedBackward = new Set<string>();
+    const visitedNodes: GraphNode[] = [];
+    const pqForward = new PriorityQueue<string>();
+    const pqBackward = new PriorityQueue<string>();
+
+    let bestPath: { distance: number; meetingNode: string } | null = null;
+
+    // Heuristic functions using landmarks
+    const hForward = (nodeId: string): number => {
+        const node = graph.getNode(nodeId);
+        if (!node) return Infinity;
+        let maxH = haversineDistance(node.lat, node.lng, endNode.lat, endNode.lng);
+        for (const [, landmarkDists] of landmarks) {
+            const distFromNode = landmarkDists.get(nodeId) ?? Infinity;
+            const distFromEnd = landmarkDists.get(endId) ?? Infinity;
+            if (distFromNode !== Infinity && distFromEnd !== Infinity) {
+                maxH = Math.max(maxH, Math.abs(distFromNode - distFromEnd));
+            }
+        }
+        return maxH;
+    };
+
+    const hBackward = (nodeId: string): number => {
+        const node = graph.getNode(nodeId);
+        if (!node) return Infinity;
+        let maxH = haversineDistance(node.lat, node.lng, startNode.lat, startNode.lng);
+        for (const [, landmarkDists] of landmarks) {
+            const distFromNode = landmarkDists.get(nodeId) ?? Infinity;
+            const distFromStart = landmarkDists.get(startId) ?? Infinity;
+            if (distFromNode !== Infinity && distFromStart !== Infinity) {
+                maxH = Math.max(maxH, Math.abs(distFromNode - distFromStart));
+            }
+        }
+        return maxH;
+    };
+
+    // Initialize
+    for (const nodeId of graph.nodes.keys()) {
+        gForward.set(nodeId, nodeId === startId ? 0 : Infinity);
+        gBackward.set(nodeId, nodeId === endId ? 0 : Infinity);
+    }
+    pqForward.enqueue(startId, hForward(startId));
+    pqBackward.enqueue(endId, hBackward(endId));
+
+    let iteration = 0;
+
+    while (!pqForward.isEmpty() || !pqBackward.isEmpty()) {
+        const useForward = iteration % 2 === 0 && !pqForward.isEmpty();
+        const useBackward = iteration % 2 === 1 && !pqBackward.isEmpty();
+        iteration++;
+
+        if (useForward && !pqForward.isEmpty()) {
+            const currentId = pqForward.dequeue()!;
+            if (visitedForward.has(currentId)) continue;
+            visitedForward.add(currentId);
+
+            const currentNode = graph.getNode(currentId);
+            if (!currentNode) continue;
+
+            visitedNodes.push(currentNode);
+            yield { current: currentNode, visited: [...visitedNodes] };
+
+            // Check meeting point
+            if (visitedBackward.has(currentId)) {
+                const totalDist = (gForward.get(currentId) || 0) + (gBackward.get(currentId) || 0);
+                if (!bestPath || totalDist < bestPath.distance) {
+                    bestPath = { distance: totalDist, meetingNode: currentId };
+                }
+            }
+
+            // Early termination
+            if (bestPath && (gForward.get(currentId) || 0) + hForward(currentId) >= bestPath.distance) {
+                const path = reconstructBidirectionalPath(graph, prevForward, prevBackward, bestPath.meetingNode);
+                return { path, visitedNodes, totalDistance: bestPath.distance };
+            }
+
+            // Expand neighbors
+            for (const [neighborId, edgeDist] of currentNode.neighbors) {
+                if (visitedForward.has(neighborId)) continue;
+                const tentativeG = (gForward.get(currentId) || 0) + edgeDist;
+                if (tentativeG < (gForward.get(neighborId) || Infinity)) {
+                    gForward.set(neighborId, tentativeG);
+                    prevForward.set(neighborId, currentId);
+                    pqForward.enqueue(neighborId, tentativeG + hForward(neighborId));
+                }
+            }
+        }
+
+        if (useBackward && !pqBackward.isEmpty()) {
+            const currentId = pqBackward.dequeue()!;
+            if (visitedBackward.has(currentId)) continue;
+            visitedBackward.add(currentId);
+
+            const currentNode = graph.getNode(currentId);
+            if (!currentNode) continue;
+
+            visitedNodes.push(currentNode);
+            yield { current: currentNode, visited: [...visitedNodes] };
+
+            // Check meeting point
+            if (visitedForward.has(currentId)) {
+                const totalDist = (gForward.get(currentId) || 0) + (gBackward.get(currentId) || 0);
+                if (!bestPath || totalDist < bestPath.distance) {
+                    bestPath = { distance: totalDist, meetingNode: currentId };
+                }
+            }
+
+            // Early termination
+            if (bestPath && (gBackward.get(currentId) || 0) + hBackward(currentId) >= bestPath.distance) {
+                const path = reconstructBidirectionalPath(graph, prevForward, prevBackward, bestPath.meetingNode);
+                return { path, visitedNodes, totalDistance: bestPath.distance };
+            }
+
+            // Expand neighbors
+            for (const [neighborId, edgeDist] of currentNode.neighbors) {
+                if (visitedBackward.has(neighborId)) continue;
+                const tentativeG = (gBackward.get(currentId) || 0) + edgeDist;
+                if (tentativeG < (gBackward.get(neighborId) || Infinity)) {
+                    gBackward.set(neighborId, tentativeG);
+                    prevBackward.set(neighborId, currentId);
+                    pqBackward.enqueue(neighborId, tentativeG + hBackward(neighborId));
+                }
+            }
+        }
+
+        if (pqForward.isEmpty() && pqBackward.isEmpty()) break;
+    }
+
+    if (bestPath) {
+        const path = reconstructBidirectionalPath(graph, prevForward, prevBackward, bestPath.meetingNode);
+        return { path, visitedNodes, totalDistance: bestPath.distance };
+    }
+
+    return null;
+}
+
+// Compute distances from a single source to all nodes (for landmark preprocessing)
+export function computeDistancesFromSource(
+    graph: RoadGraph,
+    sourceId: string
+): Map<string, number> {
+    const distances = new Map<string, number>();
+    const visited = new Set<string>();
+    const pq = new PriorityQueue<string>();
+
+    for (const nodeId of graph.nodes.keys()) {
+        distances.set(nodeId, nodeId === sourceId ? 0 : Infinity);
+    }
+    pq.enqueue(sourceId, 0);
+
+    while (!pq.isEmpty()) {
+        const currentId = pq.dequeue()!;
+        if (visited.has(currentId)) continue;
+        visited.add(currentId);
+
+        const currentNode = graph.getNode(currentId);
+        if (!currentNode) continue;
+
+        for (const [neighborId, edgeDist] of currentNode.neighbors) {
+            if (visited.has(neighborId)) continue;
+            const newDist = (distances.get(currentId) || 0) + edgeDist;
+            if (newDist < (distances.get(neighborId) || Infinity)) {
+                distances.set(neighborId, newDist);
+                pq.enqueue(neighborId, newDist);
+            }
+        }
+    }
+
+    return distances;
+}
+
+// Select and precompute landmark distances
+export function precomputeLandmarks(
+    graph: RoadGraph,
+    numLandmarks: number = 8
+): Map<string, Map<string, number>> {
+    const landmarks = new Map<string, Map<string, number>>();
+    const nodeIds = Array.from(graph.nodes.keys());
+
+    if (nodeIds.length === 0) return landmarks;
+
+    // Select landmarks evenly distributed by index (simple strategy)
+    const step = Math.floor(nodeIds.length / numLandmarks);
+    const selectedLandmarks: string[] = [];
+
+    for (let i = 0; i < numLandmarks && i * step < nodeIds.length; i++) {
+        selectedLandmarks.push(nodeIds[i * step]);
+    }
+
+    console.log(`Computing distances for ${selectedLandmarks.length} landmarks...`);
+
+    for (const landmarkId of selectedLandmarks) {
+        const distances = computeDistancesFromSource(graph, landmarkId);
+        landmarks.set(landmarkId, distances);
+    }
+
+    console.log('Landmark distances computed');
+    return landmarks;
 }
