@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Pathfinder Compare
+
+A real-time pathfinding algorithm comparison tool built with **Next.js**, **MapLibre GL**, and **OpenStreetMap** data. Visualize how Dijkstra's Algorithm and A* Search explore road networks side-by-side.
+
+![Pathfinder Demo](/public/demo.png)
+
+## Features
+
+- **Real Road Network**: Fetches actual road data from Nairobi, Kenya via OpenStreetMap's Overpass API.
+- **Side-by-Side Comparison**: Watch Dijkstra and A* explore simultaneously with live visualization.
+- **Landmark-Enhanced A\***: Uses precomputed landmark distances (ALT algorithm) for faster heuristics.
+- **Bidirectional Search**: Toggle bidirectional variants for both algorithms.
+- **Performance Metrics**: Node visits, execution time, and path distance displayed in real-time.
+- **Snap-to-Roads**: Start/end points automatically snap to the nearest road intersection—no "cheating" straight lines.
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+- Node.js 18+ or Bun
+
+### Installation
 
 ```bash
+# Clone the repository
+git clone https://github.com/parseen254/pathfinder-compare.git
+cd pathfinder-compare
+
+# Install dependencies
+npm install
+
+# Run the development server
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) to see the app.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How It Works
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. **Graph Loading**: On first load, the app fetches road network data from OpenStreetMap and builds a weighted graph. This is cached in IndexedDB for subsequent visits.
+2. **Landmark Precomputation**: 8 landmarks are selected and shortest paths from each are precomputed. This powers the ALT heuristic for A*.
+3. **Algorithm Execution**: Both algorithms run as JavaScript generators, yielding after each node visit to enable smooth animations.
+4. **Snap-to-Roads**: User-selected points are snapped to the nearest valid road intersection, ensuring paths are 100% on-road.
 
-## Learn More
+## Algorithms Implemented
 
-To learn more about Next.js, take a look at the following resources:
+| Algorithm | Description |
+|-----------|-------------|
+| **Dijkstra** | Classic shortest-path algorithm. Explores uniformly in all directions. |
+| **A\*** | Uses a heuristic (Haversine distance) to guide search toward the goal. |
+| **Bidirectional Dijkstra** | Searches from both start and end, meeting in the middle. |
+| **Bidirectional A\*** | Combines bidirectional search with landmark-based heuristics. |
+| **Landmark A\* (ALT)** | Precomputes distances to landmarks for tighter lower bounds. |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Tech Stack
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- **Framework**: [Next.js 16](https://nextjs.org/) (App Router)
+- **Mapping**: [MapLibre GL JS](https://maplibre.org/)
+- **Data Source**: [OpenStreetMap](https://www.openstreetmap.org/) via Overpass API
+- **Styling**: CSS with custom design system
+- **Caching**: IndexedDB for graph persistence
 
-## Deploy on Vercel
+## Project Structure
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+src/
+├── app/
+│   ├── page.tsx          # Main comparison UI
+│   └── globals.css       # Global styles
+├── components/
+│   └── MapPanel.tsx      # Map visualization component
+└── lib/
+    ├── pathfinding.ts    # All pathfinding algorithms
+    ├── overpass.ts       # OSM data fetching
+    └── graphCache.ts     # IndexedDB caching
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## License
+
+MIT © 2024
