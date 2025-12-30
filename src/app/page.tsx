@@ -6,6 +6,7 @@ import {
   generateKenyaGraph,
   buildGraphFromOSM,
   getRandomKenyaPoint,
+  getRandomRoadNode,
   RoadGraph,
   type GraphNode,
   type PathResult,
@@ -198,17 +199,22 @@ export default function Home() {
     const graph = graphRef.current;
     if (!graph || isRunning) return;
 
-    // Remove any previous virtual nodes
-    graph.nodes.delete('__START__');
-    graph.nodes.delete('__END__');
+    // Find nearest actual road nodes
+    const startNode = graph.findNearestNode(startPoint.lat, startPoint.lng);
+    const endNode = graph.findNearestNode(endPoint.lat, endPoint.lng);
 
-    // Add virtual start/end points connected to multiple nearby road nodes
-    // This ensures the path connects properly even if the point is off-road
-    graph.addVirtualPoint('__START__', startPoint.lat, startPoint.lng, 5);
-    graph.addVirtualPoint('__END__', endPoint.lat, endPoint.lng, 5);
+    if (!startNode || !endNode) {
+      console.error("Could not find nearest road nodes");
+      return;
+    }
 
-    const startId = '__START__';
-    const endId = '__END__';
+    // Snap the UI markers to valid nodes so user sees exactly where path starts/ends
+    setStartPoint({ lat: startNode.lat, lng: startNode.lng });
+    setEndPoint({ lat: endNode.lat, lng: endNode.lng });
+
+    // Use the actual graph node IDs
+    const startId = startNode.id;
+    const endId = endNode.id;
 
     setIsRunning(true);
 
@@ -342,8 +348,17 @@ export default function Home() {
     setIsRunning(false);
 
     // Generate new random start and end points
-    const newStart = getRandomKenyaPoint();
-    const newEnd = getRandomKenyaPoint();
+    let newStart = getRandomKenyaPoint();
+    let newEnd = getRandomKenyaPoint();
+
+    // If graph is loaded, snap to actual road intersections
+    if (graphRef.current) {
+      const roadStart = getRandomRoadNode(graphRef.current);
+      const roadEnd = getRandomRoadNode(graphRef.current);
+      if (roadStart) newStart = { lat: roadStart.lat, lng: roadStart.lng };
+      if (roadEnd) newEnd = { lat: roadEnd.lat, lng: roadEnd.lng };
+    }
+
     setStartPoint(newStart);
     setEndPoint(newEnd);
 
